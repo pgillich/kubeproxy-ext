@@ -7,7 +7,7 @@ set -euo pipefail
 cd "${SRC_DIR}"
 mkdir -p "${BUILD_TARGET_DIR}"
 
-PACKAGE_NAME=$(go mod edit -json | grep 'Path' | head -1 | sed -re 's/.*: "([^"]+)"/\1/')
+PACKAGE_NAME=$(go list -m)
 APP_NAME=$(echo "${PACKAGE_NAME}" | grep -oE '[^/]+$')
 LD_FLAGS="-X "${PACKAGE_NAME}/internal/buildinfo".Version=${BUILD_VERSION} \
     -X "${PACKAGE_NAME}/internal/buildinfo".BuildTime=${BUILD_TIME} \

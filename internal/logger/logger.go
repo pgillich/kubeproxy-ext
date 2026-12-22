@@ -8,6 +8,7 @@ import (
 
 type Logger struct {
 	logr.Logger
+
 	logrusLog *logrus.Logger
 }
 
@@ -33,8 +34,8 @@ func New() *Logger {
 	}
 }
 
-func MapToKV(m map[string]interface{}) []interface{} {
-	pairs := []interface{}{}
+func MapToKV(m map[string]any) []any {
+	pairs := make([]any, 0, 2*len(m))
 	for k, v := range m {
 		pairs = append(pairs, k, v)
 	}

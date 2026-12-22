@@ -19,13 +19,15 @@ Below fields are supported on Pods (same to the columns of `kubectl get pod -o w
 * `STATUS` Status
 * `RESTARTS` Restarts
 * `AGE` Age
-* `IP` Ip
+* `IP` IP
 * `NODE` Node
 * `NOMINATED_NODE` NominatedNode
 * `READINESS_GATES` ReadinessGates
 * `CONDITIONS` Conditions
 
 > The `CONDITIONS` is filled only for Pod of a Job.
+
+All values are strings. `RESTARTS` contains the time of the last restart, if there was any, for example: `3 (2h15m ago)`.
 
 Example extended output:
 
@@ -36,13 +38,13 @@ Example extended output:
   "kubectl": {
     "Age": "126m",
     "Conditions": "<none>",
-    "Ip": "10.244.1.12",
+    "IP": "10.24.1.12",
     "Name": "alertmanager-prometheus-stack-kube-prom-alertmanager-0",
     "Node": "demo-worker",
     "NominatedNode": "<none>",
     "ReadinessGates": "<none>",
     "Ready": "2/2",
-    "Restarts": 0,
+    "Restarts": "1 (3d4h ago)",
     "Status": "Running"
   },
   "metadata": {
@@ -56,9 +58,9 @@ Example extended output:
 
 Supported environment variables:
 
-* `LOGLEVEL` Log level, default: `debug`
-* `PROXY_TARGETURL` URL to kubectl proxy, default: `http://localhost:8005`
-* `PROXY_LISTENADDR` Listening address, default: `:8004`
+* `LOGLEVEL` Log level, default: `info`
+* `PROXY_TARGETURL` URL to kubectl proxy, default: `http://localhost:8001`
+* `PROXY_LISTENADDR` Listening address, default: `:8003`
 
 ### Local prereq
 
@@ -100,10 +102,10 @@ kubectl proxy --address 0.0.0.0 --accept-hosts='.*' --reject-methods=POST,PUT,PA
 
 ### Updating k8s dependencies
 
-Example:
+The `replace` directives after the `// KUBECTL_IMPORTS` line of `go.mod` are regenerated from the `go.mod` of the given Kubernetes version. Example:
 
 ```sh
-tools/download-deps.sh v1.21.13
+tools/download-deps.sh v1.37.4
 ```
 
 ### Debug in Kubernetes container with VSCode
@@ -115,7 +117,7 @@ Change `command` and `image` of `kubectl-ext` container of <https://github.com/p
         command:
         - sleep
         - infinity
-        image: golangci/golangci-lint:v1.44.2
+        image: golangci/golangci-lint:v2.16.0
         ...
 ```
 

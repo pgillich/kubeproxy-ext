@@ -11,11 +11,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -41,7 +41,7 @@ func (ts *TestServer) ListenAndServe() error {
 	return nil
 }
 
-func (ts *TestServer) Shutdown(ctx context.Context) error {
+func (ts *TestServer) Shutdown(_ context.Context) error {
 	ts.server.Close()
 
 	return http.ErrServerClosed
@@ -52,7 +52,7 @@ type TestTransport struct {
 }
 
 func (t *TestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return t.fileTransport.RoundTrip(r) // nolint:wrapcheck // OK
+	return t.fileTransport.RoundTrip(r) //nolint:wrapcheck // OK
 }
 
 func (s *ServiceTestSuite) SetupTest() {
@@ -67,7 +67,7 @@ func (s *ServiceTestSuite) SetupTest() {
 		HTTPServer:     testServer,
 		ProxyTransport: &TestTransport{http.NewFileTransport(http.Dir("../../test/"))},
 	}, logger.New().Logger)
-	require.NoError(s.T(), err, "SetupTest")
+	s.Require().NoError(err, "SetupTest")
 
 	testServer.server.Config.Handler = s.service.proxy
 }
@@ -81,7 +81,7 @@ type HTTPClient struct {
 }
 
 func (c *HTTPClient) Get(ctx context.Context, reqURL fmt.Stringer) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", reqURL.String(), http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), http.NoBody)
 	if err != nil {
 		return nil, err
 	}
@@ -92,13 +92,12 @@ func (c *HTTPClient) Get(ctx context.Context, reqURL fmt.Stringer) (*http.Respon
 func (s *ServiceTestSuite) TestService_Proxy_Pod() {
 	tests := s.getPodTests()
 	for _, tc := range tests {
-		tc := tc
 		s.Run(tc.name, func() {
 			ctx := context.Background()
 			client := HTTPClient{}
 			resp, err := client.Get(ctx, &(url.URL{Scheme: "http", Host: s.service.cfg.ListenAddr, Path: tc.bodyFile}))
-			require.NoError(s.T(), err, "Get")
-			require.NotNil(s.T(), resp, "Get")
+			s.Require().NoError(err, "Get")
+			s.Require().NotNil(resp, "Get")
 
 			s.checkPod(resp, tc)
 		})
@@ -120,29 +119,28 @@ func (s *ServiceTestSuite) TestService_ModifyResponse_Pod_Deflate() {
 func (s *ServiceTestSuite) testServiceModifyResponsePod(contentEncoding string) {
 	tests := s.getPodTests()
 	for _, tc := range tests {
-		tc := tc
 		s.Run(tc.name, func() {
 			body, err := os.ReadFile("../../test" + tc.bodyFile)
-			require.NoError(s.T(), err, "bodyFile")
+			s.Require().NoError(err, "bodyFile")
 			headers := http.Header{}
 			switch contentEncoding {
 			case "gzip":
 				buf := bytes.Buffer{}
 				writer := gzip.NewWriter(&buf)
 				_, err := writer.Write(body)
-				s.NoError(err, "gzip Write")
+				s.Require().NoError(err, "gzip Write")
 				err = writer.Close()
-				s.NoError(err, "gzip Close")
+				s.Require().NoError(err, "gzip Close")
 				body = buf.Bytes()
 				headers.Set("Content-Encoding", contentEncoding)
 			case "deflate":
 				buf := bytes.Buffer{}
 				writer, err := flate.NewWriter(&buf, flate.DefaultCompression)
-				s.NoError(err, "flate Write")
+				s.Require().NoError(err, "flate Write")
 				_, err = writer.Write(body)
-				s.NoError(err, "flate Write")
+				s.Require().NoError(err, "flate Write")
 				err = writer.Close()
-				s.NoError(err, "flate Close")
+				s.Require().NoError(err, "flate Close")
 				body = buf.Bytes()
 				headers.Set("Content-Encoding", contentEncoding)
 			}
@@ -156,9 +154,9 @@ func (s *ServiceTestSuite) testServiceModifyResponsePod(contentEncoding string) 
 			}
 			err = s.service.ModifyResponse(resp)
 			if tc.wantErr == nil {
-				require.NoError(s.T(), err, "ModifyResponse")
+				s.Require().NoError(err, "ModifyResponse")
 			} else {
-				require.ErrorAs(s.T(), tc.wantErr, err, "ModifyResponse")
+				s.Require().ErrorIs(err, tc.wantErr, "ModifyResponse")
 			}
 
 			s.checkPod(resp, tc)
@@ -170,30 +168,40 @@ type podTest struct {
 	name        string
 	bodyFile    string
 	wantErr     error
-	wantKubectl map[string]interface{}
+	wantKubectl map[string]any
+}
+
+// The printer appends a time-dependent "(<age> ago)" to the restart count, which cannot be a fixed expectation.
+var restartsWithAge = regexp.MustCompile(`^(\d+)(?: \(.+ ago\))?$`)
+
+func trimRestartsAge(kubectlMap map[string]any) {
+	if restarts, ok := kubectlMap["Restarts"].(string); ok {
+		kubectlMap["Restarts"] = restartsWithAge.ReplaceAllString(restarts, "$1")
+	}
 }
 
 func (s *ServiceTestSuite) checkPod(resp *http.Response, tc podTest) {
 	s.T().Helper()
 	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 	err = resp.Body.Close()
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 
 	unstrObj := &unstructured.Unstructured{}
 	err = unstrObj.UnmarshalJSON(respBody)
-	require.NoError(s.T(), err, "UnmarshalJSON resp.Body")
-	require.Equal(s.T(), "Pod", unstrObj.GetKind())
+	s.Require().NoError(err, "UnmarshalJSON resp.Body")
+	s.Require().Equal("Pod", unstrObj.GetKind())
 
 	kubectlValues, has := unstrObj.UnstructuredContent()[configs.ObjectKeyKubectl]
 	s.True(has, "ObjectKeyKubectl")
-	kubectlMap, is := kubectlValues.(map[string]interface{})
+	kubectlMap, is := kubectlValues.(map[string]any)
 	s.True(is, "ObjectKeyKubectl")
+	trimRestartsAge(kubectlMap)
 	if tc.wantKubectl["Age"] != "" {
 		s.NotEmpty(kubectlMap["Age"], "Age")
 	}
 	tc.wantKubectl["Age"] = kubectlMap["Age"]
-	s.EqualValues(tc.wantKubectl, kubectlMap, "kubectlColumns")
+	s.Equal(tc.wantKubectl, kubectlMap, "kubectlColumns")
 }
 
 func (*ServiceTestSuite) getPodTests() []podTest {
@@ -202,7 +210,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Completed",
 			bodyFile: "/pod-status/Completed.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "137d",
 				"IP":             "10.92.92.119",
 				"Name":           "secret-generator--1-jvbz8",
@@ -210,7 +218,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Completed",
 				"Conditions":     "Succeeded, The pod has completed successfully.",
 			},
@@ -219,7 +227,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "ContainerCreating",
 			bodyFile: "/pod-status/ContainerCreating.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "121d",
 				"IP":             "<none>",
 				"Name":           "mysql-564d57cc47-qmlwp",
@@ -227,7 +235,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "ContainerCreating",
 				"Conditions":     "<none>",
 			},
@@ -236,7 +244,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "CrashLoopBackOff",
 			bodyFile: "/pod-status/CrashLoopBackOff.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "130d",
 				"IP":             "10.92.92.14",
 				"Name":           "longhorn-driver-deployer-69985cff47-zrr68",
@@ -244,7 +252,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(3778),
+				"Restarts":       "3778",
 				"Status":         "CrashLoopBackOff",
 				"Conditions":     "<none>",
 			},
@@ -253,7 +261,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "ErrImagePull",
 			bodyFile: "/pod-status/ErrImagePull.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "113d",
 				"IP":             "10.92.118.250",
 				"Name":           "tester",
@@ -261,7 +269,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "ErrImagePull",
 				"Conditions":     "<none>",
 			},
@@ -270,7 +278,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Error",
 			bodyFile: "/pod-status/Error.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "248d",
 				"IP":             "10.90.2.3",
 				"Name":           "nodelocaldns-krt85",
@@ -278,7 +286,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(3),
+				"Restarts":       "3",
 				"Status":         "Error",
 				"Conditions":     "<none>",
 			},
@@ -287,7 +295,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "ImageInspectError",
 			bodyFile: "/pod-status/ImageInspectError.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "114d",
 				"IP":             "10.92.81.12",
 				"Name":           "ksniff-8ljgd",
@@ -295,7 +303,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "ImageInspectError",
 				"Conditions":     "<none>",
 			},
@@ -304,7 +312,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "ImagePullBackOff",
 			bodyFile: "/pod-status/ImagePullBackOff.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "113d",
 				"IP":             "10.92.118.250",
 				"Name":           "tester",
@@ -312,7 +320,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "ImagePullBackOff",
 				"Conditions":     "<none>",
 			},
@@ -321,7 +329,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Init_CrashLoopBackOff",
 			bodyFile: "/pod-status/Init_CrashLoopBackOff.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "130d",
 				"IP":             "10.92.92.184",
 				"Name":           "kratos-6c76994b97-gstzr",
@@ -329,7 +337,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(5345),
+				"Restarts":       "5345",
 				"Status":         "Init:CrashLoopBackOff",
 				"Conditions":     "<none>",
 			},
@@ -338,7 +346,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Init_ImagePullBackOff",
 			bodyFile: "/pod-status/Init_ImagePullBackOff.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "114d",
 				"IP":             "10.244.2.6",
 				"Name":           "my-nginx-68cd7d56f4-8h2m5",
@@ -346,7 +354,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Init:ErrImagePull",
 				"Conditions":     "<none>",
 			},
@@ -355,7 +363,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Init_Running",
 			bodyFile: "/pod-status/Init_Running.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "114d",
 				"IP":             "10.244.2.7",
 				"Name":           "my-nginx-7764d469c9-7wsmh",
@@ -363,7 +371,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Init:0/1",
 				"Conditions":     "<none>",
 			},
@@ -372,7 +380,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Init_Terminating",
 			bodyFile: "/pod-status/Init_Terminating.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "114d",
 				"IP":             "10.244.2.7",
 				"Name":           "my-nginx-7764d469c9-7wsmh",
@@ -380,7 +388,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Terminating",
 				"Conditions":     "<none>",
 			},
@@ -389,7 +397,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "PodInitializing",
 			bodyFile: "/pod-status/PodInitializing.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "114d",
 				"IP":             "<none>",
 				"Name":           "my-nginx-5997694d7b-vfvff",
@@ -397,7 +405,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "0/1",
 				"Ready":          "0/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Init:0/1",
 				"Conditions":     "<none>",
 			},
@@ -406,7 +414,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Running2",
 			bodyFile: "/pod-status/Running2.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "239d",
 				"IP":             "10.90.2.9",
 				"Name":           "node-exporter-s6tbv",
@@ -414,7 +422,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "2/2",
-				"Restarts":       int64(6),
+				"Restarts":       "6",
 				"Status":         "Running",
 				"Conditions":     "<none>",
 			},
@@ -423,7 +431,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Running3",
 			bodyFile: "/pod-status/Running3.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "130d",
 				"IP":             "10.92.86.166",
 				"Name":           "blackbox-exporter-6798fb5bb4-rb6qc",
@@ -431,7 +439,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "3/3",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Running",
 				"Conditions":     "<none>",
 			},
@@ -440,7 +448,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Running",
 			bodyFile: "/pod-status/Running.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "215d",
 				"IP":             "10.92.86.76",
 				"Name":           "coredns-8474476ff8-lfwcf",
@@ -448,7 +456,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "1/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Running",
 				"Conditions":     "<none>",
 			},
@@ -457,7 +465,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Terminating2",
 			bodyFile: "/pod-status/Terminating2.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "215d",
 				"IP":             "10.92.124.5",
 				"Name":           "percona-server-mongodb-operator-7d76d4844d-2wjwv",
@@ -465,7 +473,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "2/2",
-				"Restarts":       int64(1),
+				"Restarts":       "1",
 				"Status":         "Terminating",
 				"Conditions":     "<none>",
 			},
@@ -474,7 +482,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 			name:     "Terminating",
 			bodyFile: "/pod-status/Terminating.json",
 			wantErr:  nil,
-			wantKubectl: map[string]interface{}{
+			wantKubectl: map[string]any{
 				"Age":            "145d",
 				"IP":             "10.92.124.218",
 				"Name":           "coredns-8474476ff8-m8xzl",
@@ -482,7 +490,7 @@ func (*ServiceTestSuite) getPodTests() []podTest {
 				"NominatedNode":  "<none>",
 				"ReadinessGates": "<none>",
 				"Ready":          "1/1",
-				"Restarts":       int64(0),
+				"Restarts":       "0",
 				"Status":         "Terminating",
 				"Conditions":     "<none>",
 			},
@@ -502,12 +510,11 @@ type podListTest struct {
 func (s *ServiceTestSuite) TestService_Proxy_PodList() {
 	tests := s.getPodListTests()
 	for _, tc := range tests {
-		tc := tc
 		s.Run(tc.name, func() {
 			ctx := context.Background()
 			client := HTTPClient{}
 			resp, err := client.Get(ctx, &(url.URL{Scheme: "http", Host: s.service.cfg.ListenAddr, Path: tc.bodyFile}))
-			s.NoError(err, "Get")
+			s.Require().NoError(err, "Get")
 			s.NotNil(resp, "Get")
 
 			s.checkPodList(resp, tc)
@@ -518,23 +525,24 @@ func (s *ServiceTestSuite) TestService_Proxy_PodList() {
 func (s *ServiceTestSuite) checkPodList(resp *http.Response, tc podListTest) {
 	s.T().Helper()
 	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 	err = resp.Body.Close()
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 
 	unstrList := &unstructured.UnstructuredList{}
 	err = unstrList.UnmarshalJSON(respBody)
-	require.NoError(s.T(), err, "UnmarshalJSON resp.Body")
-	require.Contains(s.T(), []string{"PodList", "List"}, unstrList.GetKind())
+	s.Require().NoError(err, "UnmarshalJSON resp.Body")
+	s.Require().Contains([]string{"PodList", "List"}, unstrList.GetKind())
 
 	result := map[string]string{}
 	for _, item := range unstrList.Items {
-		require.Equal(s.T(), "Pod", item.GetKind())
+		s.Require().Equal("Pod", item.GetKind())
 
 		kubectlValues, has := item.UnstructuredContent()[configs.ObjectKeyKubectl]
 		s.True(has, "ObjectKeyKubectl")
-		kubectlMap, is := kubectlValues.(map[string]interface{})
+		kubectlMap, is := kubectlValues.(map[string]any)
 		s.True(is, "ObjectKeyKubectl")
+		trimRestartsAge(kubectlMap)
 		kubectlKeys := make([]string, 0, len(kubectlMap))
 		for k := range kubectlMap {
 			if k != "Age" {
@@ -547,12 +555,12 @@ func (s *ServiceTestSuite) checkPodList(resp *http.Response, tc podListTest) {
 			if values.Len() > 0 {
 				values.WriteString("; ")
 			}
-			values.WriteString(fmt.Sprintf("%v", kubectlMap[k]))
+			fmt.Fprintf(&values, "%v", kubectlMap[k])
 		}
 		result[item.GetName()] = values.String()
 	}
 
-	s.EqualValues(tc.wantKubectl, result, "kubectlRows")
+	s.Equal(tc.wantKubectl, result, "kubectlRows")
 }
 
 func (*ServiceTestSuite) getPodListTests() []podListTest {
@@ -653,12 +661,11 @@ type svcListTest struct {
 func (s *ServiceTestSuite) TestService_Proxy_SvcList() {
 	tests := s.getSvcListTests()
 	for _, tc := range tests {
-		tc := tc
 		s.Run(tc.name, func() {
 			ctx := context.Background()
 			client := HTTPClient{}
 			resp, err := client.Get(ctx, &(url.URL{Scheme: "http", Host: s.service.cfg.ListenAddr, Path: tc.bodyFile}))
-			s.NoError(err, "Get")
+			s.Require().NoError(err, "Get")
 			s.NotNil(resp, "Get")
 
 			s.checkSvcList(resp, tc)
@@ -669,17 +676,17 @@ func (s *ServiceTestSuite) TestService_Proxy_SvcList() {
 func (s *ServiceTestSuite) checkSvcList(resp *http.Response, _ svcListTest) {
 	s.T().Helper()
 	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 	err = resp.Body.Close()
-	require.NoError(s.T(), err, "ReadAll resp.Body")
+	s.Require().NoError(err, "ReadAll resp.Body")
 
 	unstrList := &unstructured.UnstructuredList{}
 	err = unstrList.UnmarshalJSON(respBody)
-	require.NoError(s.T(), err, "UnmarshalJSON resp.Body")
-	require.Contains(s.T(), []string{"ServiceList", "List"}, unstrList.GetKind())
+	s.Require().NoError(err, "UnmarshalJSON resp.Body")
+	s.Require().Contains([]string{"ServiceList", "List"}, unstrList.GetKind())
 
 	for _, item := range unstrList.Items {
-		require.Equal(s.T(), "Service", item.GetKind())
+		s.Require().Equal("Service", item.GetKind())
 	}
 }
 

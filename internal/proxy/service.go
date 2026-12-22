@@ -12,6 +12,9 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -52,6 +55,8 @@ func New(cfg configs.Proxy, log logr.Logger) (*Service, error) {
 		server = &http.Server{
 			Addr:    cfg.ListenAddr,
 			Handler: proxy,
+			// Only the header read is limited, because watch and log responses are long-lived streams.
+			ReadHeaderTimeout: 10 * time.Second,
 		}
 	}
 	service := &Service{
@@ -88,10 +93,10 @@ func (s *Service) ModifyResponse(resp *http.Response) error {
 		if reader, err = gzip.NewReader(resp.Body); err != nil {
 			return fmt.Errorf("resp body gzip: %w", err)
 		}
-		defer reader.Close() // nolint:errcheck // not important
+		defer reader.Close() //nolint:errcheck // not important
 	case "deflate":
 		reader = flate.NewReader(resp.Body)
-		defer reader.Close() // nolint:errcheck // not important
+		defer reader.Close() //nolint:errcheck // not important
 	default:
 		reader = resp.Body
 	}
@@ -176,7 +181,7 @@ func (s *Service) modifyPod(item *unstructured.Unstructured) error {
 		return configs.ErrGenerateTableMoreRows
 	}
 
-	values := map[string]interface{}{}
+	values := map[string]any{}
 	conditions := []string{}
 	for _, condition := range table.Rows[0].Conditions {
 		conditions = append(conditions, fmt.Sprintf("%s, %s", condition.Reason, condition.Message))
@@ -198,7 +203,13 @@ func (s *Service) modifyPod(item *unstructured.Unstructured) error {
 }
 
 func FormatKubectlColumn(col string) string {
-	return strings.ReplaceAll(strings.Title(col), " ", "")
+	words := strings.Fields(col)
+	for i, word := range words {
+		first, size := utf8.DecodeRuneInString(word)
+		words[i] = string(unicode.ToTitle(first)) + word[size:]
+	}
+
+	return strings.Join(words, "")
 }
 
 type DebugTransport struct {
@@ -212,5 +223,5 @@ func (d *DebugTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	d.log.Info(string(b))
 
-	return http.DefaultTransport.RoundTrip(r) // nolint:wrapcheck // OK
+	return http.DefaultTransport.RoundTrip(r) //nolint:wrapcheck // OK
 }

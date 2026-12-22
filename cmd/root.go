@@ -13,25 +13,26 @@ import (
 	"github.com/pgillich/kubeproxy-ext/internal/proxy"
 )
 
-var cfg = configs.Config{} // nolint:gochecknoglobals // the early default is zero value
+var cfg = configs.Config{} //nolint:gochecknoglobals // the early default is zero value
 
-var rootCmd = &cobra.Command{ // nolint:gochecknoglobals // zero values are good defaults
+var rootCmd = &cobra.Command{ //nolint:gochecknoglobals // zero values are good defaults
 	Use:   "kubeproxy-ext",
 	Short: "Extension to kubeproxy",
 	Long:  `Adds extra Pod info`,
-	Run: func(cmd *cobra.Command, args []string) {
+	Run: func(_ *cobra.Command, _ []string) {
 		log.Info("Build info",
 			"AppName", buildinfo.AppName,
 			"Version", buildinfo.Version,
 			"BuildTime", buildinfo.BuildTime,
 			// "GoMod", buildinfo.GoMod,
 		)
-		if server, err := proxy.New(cfg.Proxy, log.Logger); err != nil {
+		server, err := proxy.New(cfg.Proxy, log.Logger)
+		if err != nil {
 			log.Error(err, "new proxy")
 			os.Exit(1)
-		} else {
-			server.Serve()
 		}
+
+		server.Serve()
 	},
 }
 
@@ -46,7 +47,7 @@ func init() {
 	cobra.OnInitialize(initConfig)
 }
 
-var log *logger.Logger // nolint:gochecknoglobals // OK
+var log *logger.Logger //nolint:gochecknoglobals // OK
 
 func initConfig() {
 	log = logger.New()
